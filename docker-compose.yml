@@ -1,0 +1,8 @@
+version: '3.8'
+services:
+  dynamodb-local:
+    image: amazon/dynamodb-local
+    container_name: dynamodb-local
+    ports:
+      - "8001:8000"   # 8001 en el host para no chocar con la API (uvicorn en 8000)
+    command: "-jar DynamoDBLocal.jar -sharedDb"

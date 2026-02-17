@@ -1,0 +1,76 @@
+service: btg-pactual-funds
+
+frameworkVersion: "3"
+
+provider:
+  name: aws
+  runtime: python3.11
+  region: us-east-1
+  stage: ${opt:stage, 'dev'}
+  environment:
+    STAGE: ${self:provider.stage}
+    TABLE_NAME: ${self:custom.tableName}
+    JWT_SECRET: ${env:JWT_SECRET, 'change-me-in-production'}
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:PutItem
+            - dynamodb:UpdateItem
+            - dynamodb:DeleteItem
+            - dynamodb:Query
+            - dynamodb:BatchWriteItem
+          Resource:
+            - !GetAtt FundsTable.Arn
+            - !Sub "${FundsTable.Arn}/index/*"
+
+functions:
+  api:
+    handler: handler.handler
+    events:
+      - httpApi:
+          path: /{proxy+}
+          method: ANY
+      - httpApi:
+          path: /
+          method: ANY
+
+plugins:
+  - serverless-python-requirements
+
+custom:
+  tableName: ${self:service}-${self:provider.stage}-table
+  pythonRequirements:
+    dockerizePip: non-linux
+    slim: true
+
+resources:
+  Resources:
+    FundsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.tableName}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: PK
+            AttributeType: S
+          - AttributeName: SK
+            AttributeType: S
+        KeySchema:
+          - AttributeName: PK
+            KeyType: HASH
+          - AttributeName: SK
+            KeyType: RANGE
+        # Cifrado en reposo con clave administrada por AWS (KMS)
+        SSESpecification:
+          SSEEnabled: true
+          SSEType: KMS
+          # KMSMasterKeyId: alias/aws/dynamodb  # por defecto; opcional clave propia
+
+  Outputs:
+    TableName:
+      Value: !Ref FundsTable
+      Export:
+        Name: ${self:service}-TableName

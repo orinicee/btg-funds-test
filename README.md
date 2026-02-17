@@ -84,7 +84,7 @@ python -m pytest tests/ -v
 
 Las pruebas cubren la lógica de `FundService`: suscripción (saldo suficiente/insuficiente), cancelación (con y sin suscripción previa) e historial, usando mocks del repositorio.
 
-## Despliegue con Serverless Framework
+## Despliegue con Serverless Framework (CloudFormation)
 
 Permite desplegar Lambda + API Gateway + DynamoDB con un solo comando.
 
@@ -105,17 +105,56 @@ Permite desplegar Lambda + API Gateway + DynamoDB con un solo comando.
    export JWT_SECRET=secreto-seguro-produccion
    ```
 
-3. **Desplegar**:
+3. **Desplegar (CloudFormation generado por Serverless)**:
 
    ```bash
    npx serverless deploy --stage dev
    ```
 
-   Se crean la tabla DynamoDB, la función Lambda y el API Gateway. La URL base del API se muestra en la salida.
+   Bajo el capó, Serverless genera una plantilla de **AWS CloudFormation** que define toda la infraestructura (Lambda, API Gateway y la tabla DynamoDB). La URL base del API se muestra en la salida.
 
 4. **Cargar fondos iniciales**: tras el primer despliegue, ejecutar la lógica de `init_db.py` contra la tabla creada por Serverless (nombre en el output o en `serverless.yml` como `TABLE_NAME`), o exponer un endpoint admin que ejecute esa carga.
 
-La tabla usada por Lambda se define en `serverless.yml` y se inyecta vía variable de entorno `TABLE_NAME`.
+La tabla usada por Lambda se define en `serverless.yml` como recurso `AWS::DynamoDB::Table` y se inyecta vía variable de entorno `TABLE_NAME`.
+
+## Despliegue alternativo con Terraform
+
+Además de Serverless/CloudFormation, el backend puede desplegarse con **Terraform**, manteniendo la infraestructura como código:
+
+1. **Preparar el paquete de la Lambda** (ZIP compatible con AWS Lambda que incluya código y dependencias):
+
+   Por ejemplo:
+
+   ```bash
+   poetry export -f requirements.txt -o requirements.txt
+   mkdir -p build
+   pip install -r requirements.txt -t build/
+   cp -r src handler.py build/
+   cd build
+   zip -r ../btg-pactual-funds.zip .
+   cd ..
+   ```
+
+2. **Inicializar y aplicar Terraform** (directorio `infra/terraform`):
+
+   ```bash
+   cd infra/terraform
+   terraform init
+   terraform apply \
+     -var="stage=dev" \
+     -var="aws_region=us-east-1" \
+     -var="lambda_package=../btg-pactual-funds.zip" \
+     -var="jwt_secret=secreto-seguro-produccion"
+   ```
+
+   Terraform creará:
+
+   - Una tabla **DynamoDB** con partición `PK` y sort key `SK` (cifrada en reposo con KMS).
+   - Una función **Lambda** con variables de entorno `STAGE`, `TABLE_NAME` y `JWT_SECRET`.
+   - Un API HTTP en **API Gateway v2** (rutas `ANY /` y `ANY /{proxy+}`).
+   - Un rol **IAM** con permisos mínimos `GetItem`, `PutItem` y `Query` sobre la tabla DynamoDB (y sus índices), más permisos de logs en CloudWatch.
+
+   La salida de `terraform apply` mostrará la URL base del API (`http_api_url`) y el nombre de la tabla DynamoDB.
 
 ## Cifrado en reposo (DynamoDB + KMS)
 

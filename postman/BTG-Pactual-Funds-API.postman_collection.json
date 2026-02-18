@@ -1,0 +1,161 @@
+{
+  "info": {
+    "name": "BTG Pactual Funds API",
+    "description": "Colección para ejecutar la API de fondos (prueba técnica).\n\n**Uso:**\n1. Ejecutar «Login (client)» o «Login (admin)» y guardar el token.\n2. El resto de requests usan automáticamente `{{access_token}}`.\n3. Ajustar `baseUrl` si despliegas en AWS (ej. `https://xxx.execute-api.us-east-1.amazonaws.com`).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "https://7h3ipog6x9.execute-api.us-east-1.amazonaws.com" },
+    { "key": "access_token", "value": "" },
+    { "key": "client_id", "value": "user1" }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login (client)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.access_token) {",
+                  "  pm.collectionVariables.set('access_token', json.access_token);",
+                  "  pm.collectionVariables.set('client_id', pm.request.url.query.get('client_id') || 'user1');",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login?client_id=user1&scope=client",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "login"],
+              "query": [
+                { "key": "client_id", "value": "user1" },
+                { "key": "scope", "value": "client" }
+              ]
+            },
+            "description": "Obtiene JWT como cliente. El token se guarda en la variable de colección `access_token`."
+          }
+        },
+        {
+          "name": "Login (admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.access_token) pm.collectionVariables.set('access_token', json.access_token);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login?client_id=admin&scope=admin",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "login"],
+              "query": [
+                { "key": "client_id", "value": "admin" },
+                { "key": "scope", "value": "admin" }
+              ]
+            },
+            "description": "Obtiene JWT como admin (puede operar sobre cualquier client_id)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Fondos",
+      "item": [
+        {
+          "name": "Subscribe (email)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/funds/subscribe?fund_id=1&notify_by=email",
+              "host": ["{{baseUrl}}"],
+              "path": ["funds", "subscribe"],
+              "query": [
+                { "key": "fund_id", "value": "1" },
+                { "key": "notify_by", "value": "email" }
+              ]
+            },
+            "description": "Suscripción al fondo 1 con notificación por email. Como client no hace falta enviar client_id (se usa el del token)."
+          }
+        },
+        {
+          "name": "Subscribe (sms)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/funds/subscribe?fund_id=2&notify_by=sms",
+              "host": ["{{baseUrl}}"],
+              "path": ["funds", "subscribe"],
+              "query": [
+                { "key": "fund_id", "value": "2" },
+                { "key": "notify_by", "value": "sms" }
+              ]
+            },
+            "description": "Suscripción al fondo 2 con notificación por SMS."
+          }
+        },
+        {
+          "name": "Unsubscribe",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/funds/unsubscribe?fund_id=1",
+              "host": ["{{baseUrl}}"],
+              "path": ["funds", "unsubscribe"],
+              "query": [
+                { "key": "fund_id", "value": "1" }
+              ]
+            },
+            "description": "Cancelar suscripción al fondo 1. El monto se devuelve al cliente."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Transacciones",
+      "item": [
+        {
+          "name": "Historial de transacciones",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/transactions/{{client_id}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["transactions", "{{client_id}}"]
+            },
+            "description": "Historial de aperturas y cancelaciones del cliente. Si eres client, el path debe ser tu propio client_id."
+          }
+        }
+      ]
+    }
+  ]
+}

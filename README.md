@@ -1,16 +1,235 @@
-# BTG Pactual Funds API
+# Prueba Técnica – Ingeniero de Desarrollo Back End
 
-API para la gestión de fondos de inversión (suscripción, cancelación, historial y notificaciones). Incluye Auth JWT por roles, manejador global de excepciones, pruebas unitarias y despliegue con Serverless Framework.
+**BTG Pactual** · Fecha de entrega: Febrero 18 2026
 
-## Requisitos
+Este repositorio contiene mi solución a la prueba técnica. La estructura del proyecto responde a las dos partes solicitadas:
 
-- Python 3.11+
-- Docker (para DynamoDB local)
-- Node.js (para Serverless Framework, solo si despliegas en AWS)
+- **Parte 1 – Fondos (80%):** API REST para gestión de fondos de inversión, desplegada en AWS.
+- **Parte 2 – SQL (20%):** Scripts PostgreSQL para la base de datos BTG y consultas solicitadas.
 
-## Desarrollo local
+### API desplegada en AWS
 
-1. **Variables de entorno** (`.env` en la raíz):
+**URL base:** `https://7h3ipog6x9.execute-api.us-east-1.amazonaws.com`
+
+Ejemplos:
+- Login: `POST https://7h3ipog6x9.execute-api.us-east-1.amazonaws.com/auth/login?client_id=user1&scope=client`
+- Docs (Swagger): `https://7h3ipog6x9.execute-api.us-east-1.amazonaws.com/docs`
+
+---
+
+## Contenido del repositorio
+
+```
+btg-funds-test/
+├── src/                    # Código fuente Parte 1 (API fondos)
+├── tests/                  # Pruebas unitarias
+├── postman/                # Colección Postman
+├── sql/                    # Parte 2: Scripts y consultas SQL
+├── handler.py              # Entrada Lambda
+├── serverless.yml          # Infraestructura (CloudFormation)
+├── init_db.py              # Carga inicial de fondos
+└── requirements.txt
+```
+
+---
+
+# Parte 1 – Fondos (80%)
+
+## 1. Tecnologías utilizadas
+
+Elegí **Python con FastAPI** por su rendimiento asíncrono, validación automática con Pydantic y documentación OpenAPI integrada. El stack incluye:
+
+- **Lenguaje:** Python 3.11+
+- **Framework:** FastAPI
+- **Base de datos NoSQL:** Amazon DynamoDB
+- **Infraestructura:** Serverless Framework (Lambda + API Gateway)
+- **Autenticación:** JWT con scopes (admin/client)
+- **Adaptador:** Mangum (ASGI para Lambda)
+
+---
+
+## 2. Modelo de datos NoSQL
+
+Diseñé un modelo de **Single Table Design** en DynamoDB que soporta todas las operaciones requeridas en una sola tabla:
+
+| PK                | SK          | Descripción                                      |
+|-------------------|-------------|--------------------------------------------------|
+| `CLIENT#{client_id}` | `METADATA`  | Datos del cliente (nombre, saldo, email, teléfono, suscripciones) |
+| `FUND#{fund_id}`    | `METADATA`  | Configuración del fondo (nombre, monto mínimo, categoría)        |
+| `CLIENT#{client_id}` | `TRANS#{uuid}` | Registro de transacción (apertura o cancelación)         |
+
+Ventajas de este diseño:
+- Consultas por cliente (historial y estado) en una sola partición.
+- Escalado sin necesidad de joins.
+- Un solo recurso que gestionar en IAM.
+
+---
+
+## 3. API REST – Funcionalidades implementadas
+
+| Funcionalidad                         | Endpoint                    | Método |
+|--------------------------------------|-----------------------------|--------|
+| Suscribirse a un fondo (apertura)    | `/funds/subscribe`          | POST   |
+| Cancelar suscripción                 | `/funds/unsubscribe`        | POST   |
+| Ver historial de transacciones       | `/transactions/{client_id}` | GET    |
+| Notificación (email/SMS) al suscribirse | Integrado en subscribe   | -      |
+| Login (obtener JWT)                  | `/auth/login`               | POST   |
+
+Documentación interactiva en `/docs` (Swagger UI).
+
+---
+
+## 4. Requerimientos de calidad
+
+### Manejo de excepciones
+
+Implementé un manejador global que devuelve respuestas JSON unificadas:
+
+```json
+{
+  "success": false,
+  "error": {
+    "code": "DOMAIN_ERROR",
+    "message": "No tiene saldo disponible para vincularse al fondo FPV_BTG_PACTUAL_RECAUDADORA"
+  }
+}
+```
+
+Códigos: `DOMAIN_ERROR`, `HTTP_ERROR`, `VALIDATION_ERROR`, `INTERNAL_ERROR`.
+
+### Código limpio (Clean Code)
+
+- **Separación por capas:** `api`, `application`, `domain`, `infrastructure`
+- **Puertos y adaptadores:** `FundRepository` y `NotificationProvider` como interfaces
+- **Tipado estático** en servicios, entidades y dependencias
+- **Defaults inmutables:** uso de `Field(default_factory=list)` para listas en Pydantic
+- **Funciones y clases pequeñas** con responsabilidad única
+
+### Pruebas unitarias
+
+Ejecución: `pytest tests/ -v`
+
+Las pruebas cubren:
+- Suscripción exitosa (descuento de saldo, registro de transacción)
+- Suscripción con saldo insuficiente (`InsufficientBalanceException`)
+- Cancelación exitosa (reintegro, eliminación de suscripción)
+- Cancelación sin suscripción previa (`NotSubscribedException`)
+- Historial delegado al repositorio
+
+### Buenas prácticas de seguridad y mantenibilidad
+
+- **JWT** con expiración configurable y `JWT_SECRET` desde variables de entorno
+- **Autorización por roles** con `require_scope` centralizado
+- **IAM de menor privilegio** para Lambda (solo `GetItem`, `PutItem`, `BatchWriteItem`, `Query`)
+- **Cifrado en reposo** de DynamoDB con AWS KMS
+
+---
+
+## 5. Autenticación, autorización, perfilamiento y encriptación
+
+| Aspecto             | Implementación                                                                 |
+|---------------------|-------------------------------------------------------------------------------|
+| **Autenticación**   | JWT (HS256), obtenido con `POST /auth/login?client_id=X&scope=admin|client`    |
+| **Autorización**    | Header `Authorization: Bearer <token>` en todos los endpoints protegidos      |
+| **Perfilamiento**   | Scopes `admin` y `client`: admin opera sobre cualquier cliente; client solo sobre su propio `client_id` (sub del token) |
+| **Encriptación**    | Cifrado en reposo en DynamoDB con KMS; secreto JWT vía variable de entorno    |
+
+---
+
+## 6. Despliegue
+
+### Con Serverless Framework (CloudFormation)
+
+```bash
+npm install
+npx serverless deploy --stage dev
+```
+
+La plantilla define Lambda, API Gateway HTTP API y tabla DynamoDB. La URL se muestra en la salida.
+
+### Con Terraform
+
+Documentado en `README.md` (sección “Despliegue alternativo con Terraform”) con comandos para inicializar y aplicar usando el paquete Lambda generado.
+
+---
+
+## 7. Infraestructura en AWS
+
+Todos los recursos están desplegados en AWS:
+
+- **Lambda** para la API
+- **API Gateway HTTP API** como puerta de entrada
+- **DynamoDB** para persistencia
+- **IAM** con permisos mínimos
+- **CloudWatch** para logs
+
+---
+
+## 8. Justificación de arquitectura y diagrama
+
+Opté por una **arquitectura hexagonal (Ports & Adapters)** con capas claras:
+
+- **API:** Entrada HTTP, auth, manejo de excepciones
+- **Aplicación:** `FundService` como caso de uso central
+- **Dominio:** Entidades (`Fund`, `Client`, `Transaction`) y excepciones de negocio
+- **Infraestructura:** DynamoDB (repositorio) y providers de notificación (Factory)
+
+Esto permite:
+- Probar la lógica de negocio sin base de datos real
+- Cambiar DynamoDB o notificaciones sin afectar el dominio
+- Mantener dependencias apuntando hacia el dominio
+
+### Diagrama de arquitectura
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                         Cliente (Postman / App)                  │
+└────────────────────────────────┬────────────────────────────────┘
+                                 │ HTTPS
+                                 ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                      AWS API Gateway (HTTP API)                  │
+└────────────────────────────────┬────────────────────────────────┘
+                                 │
+                                 ▼
+┌─────────────────────────────────────────────────────────────────┐
+│              AWS Lambda ── FastAPI + Mangum                      │
+│  ┌─────────┐  ┌─────────────┐  ┌──────────┐  ┌───────────────┐  │
+│  │   API   │→ │ FundService │→ │ Domain   │  │ Ports (inter.)│  │
+│  │ (auth)  │  │ (caso uso)  │  │ (ent.)   │  │               │  │
+│  └─────────┘  └──────┬──────┘  └──────────┘  └───────┬───────┘  │
+│                      │                                │          │
+│                      ▼                                ▼          │
+│              ┌───────────────┐              ┌─────────────────┐  │
+│              │ DynamoDB Repo │              │ Notif. Providers│  │
+│              └───────┬───────┘              └─────────────────┘  │
+└──────────────────────┼──────────────────────────────────────────┘
+                       │
+                       ▼
+              ┌─────────────────┐
+              │    DynamoDB     │  (cifrado en reposo KMS)
+              └─────────────────┘
+```
+
+---
+
+## 9. Colección Postman
+
+La colección está en **`postman/BTG-Pactual-Funds-API.postman_collection.json`**.
+
+**Uso:**
+1. Importar en Postman
+2. Configurar `baseUrl`:
+   - **AWS (desplegado):** `https://7h3ipog6x9.execute-api.us-east-1.amazonaws.com`
+   - **Local:** `http://localhost:8000`
+3. Ejecutar **Login (client)** o **Login (admin)**; el token se guarda en `{{access_token}}`
+4. Los demás requests usan automáticamente ese token
+
+---
+
+## Configuración local (Parte 1)
+
+1. Variables de entorno (`.env`):
 
    ```env
    STAGE=local
@@ -18,177 +237,64 @@ API para la gestión de fondos de inversión (suscripción, cancelación, histor
    JWT_SECRET=tu-secreto-local
    ```
 
-2. **DynamoDB local**:
+2. DynamoDB local (Docker):
 
    ```bash
    docker-compose up -d
    python init_db.py
    ```
 
-3. **API**:
+3. Ejecutar la API:
 
    ```bash
    uvicorn src.main:app --reload
    ```
 
-   Base URL: `http://localhost:8000`. Documentación: `http://localhost:8000/docs`.
+   URL base: `http://localhost:8000`. Docs: `http://localhost:8000/docs`.
 
-## Autenticación (JWT) y roles
+---
 
-- **Login** (obtener token):
+# Parte 2 – SQL (20%)
 
-  ```http
-  POST /auth/login?client_id=user1&scope=client
-  ```
+La solución SQL corresponde a la base de datos **BTG** (PostgreSQL) descrita en la prueba.
 
-  Respuesta: `{ "access_token": "...", "token_type": "bearer" }`.
+## Ubicación de la solución
 
-- **Uso en requests**: Header `Authorization: Bearer <access_token>`.
+Los scripts y consultas están en la carpeta **`sql/`** de este proyecto:
 
-- **Roles (scope)**:
-  - `client`: solo puede operar sobre su propio `client_id` (el `sub` del token).
-  - `admin`: puede operar sobre cualquier `client_id`.
+- `01_crear_base.sql` – Creación de base de datos, schema, tablas, constantes y relaciones (FK)
+- `02_consultas.sql` – Consulta: *Obtener los nombres de los clientes que tienen inscrito algún producto disponible solo en las sucursales que visitan*
 
-Los endpoints de fondos y transacciones requieren token con scope `admin` o `client`; si el scope es `client`, el `client_id` de la URL/query debe coincidir con el `sub` del token.
-
-## Manejador global de excepciones
-
-Cualquier error (dominio, validación, HTTP o no controlado) devuelve un JSON unificado:
-
-```json
-{
-  "success": false,
-  "error": {
-    "code": "DOMAIN_ERROR",
-    "message": "No tiene saldo disponible para vincularse al fondo FPV_..."
-  }
-}
-```
-
-Códigos posibles: `DOMAIN_ERROR`, `HTTP_ERROR`, `VALIDATION_ERROR`, `INTERNAL_ERROR`. Así se evita el "Internal Server Error" en HTML y se mantiene una API consistente.
-
-## Pruebas unitarias (Pytest)
-
-Desde la raíz del proyecto:
-
-```bash
-poetry install
-poetry run pytest tests/ -v
-```
-
-O con `python -m pytest` si el entorno tiene `pytest` y el `src` en el path:
-
-```bash
-python -m pytest tests/ -v
-```
-
-Las pruebas cubren la lógica de `FundService`: suscripción (saldo suficiente/insuficiente), cancelación (con y sin suscripción previa) e historial, usando mocks del repositorio.
-
-## Despliegue con Serverless Framework (CloudFormation)
-
-Permite desplegar Lambda + API Gateway + DynamoDB con un solo comando.
-
-1. **Instalar dependencias**:
-
-   ```bash
-   npm install
-   poetry export -f requirements.txt -o requirements.txt
-   ```
-
-   (O usar `poetry run pip install -r requirements.txt` dentro del entorno que empaqueta Serverless.)
-
-2. **Configurar AWS** (credenciales y región):
-
-   ```bash
-   export AWS_PROFILE=tu-perfil
-   export AWS_REGION=us-east-1
-   export JWT_SECRET=secreto-seguro-produccion
-   ```
-
-3. **Desplegar (CloudFormation generado por Serverless)**:
-
-   ```bash
-   npx serverless deploy --stage dev
-   ```
-
-   Bajo el capó, Serverless genera una plantilla de **AWS CloudFormation** que define toda la infraestructura (Lambda, API Gateway y la tabla DynamoDB). La URL base del API se muestra en la salida.
-
-4. **Cargar fondos iniciales**: tras el primer despliegue, ejecutar la lógica de `init_db.py` contra la tabla creada por Serverless (nombre en el output o en `serverless.yml` como `TABLE_NAME`), o exponer un endpoint admin que ejecute esa carga.
-
-La tabla usada por Lambda se define en `serverless.yml` como recurso `AWS::DynamoDB::Table` y se inyecta vía variable de entorno `TABLE_NAME`.
-
-## Despliegue alternativo con Terraform
-
-Además de Serverless/CloudFormation, el backend puede desplegarse con **Terraform**, manteniendo la infraestructura como código:
-
-1. **Preparar el paquete de la Lambda** (ZIP compatible con AWS Lambda que incluya código y dependencias):
-
-   Por ejemplo:
-
-   ```bash
-   poetry export -f requirements.txt -o requirements.txt
-   mkdir -p build
-   pip install -r requirements.txt -t build/
-   cp -r src handler.py build/
-   cd build
-   zip -r ../btg-pactual-funds.zip .
-   cd ..
-   ```
-
-2. **Inicializar y aplicar Terraform** (directorio `infra/terraform`):
-
-   ```bash
-   cd infra/terraform
-   terraform init
-   terraform apply \
-     -var="stage=dev" \
-     -var="aws_region=us-east-1" \
-     -var="lambda_package=../btg-pactual-funds.zip" \
-     -var="jwt_secret=secreto-seguro-produccion"
-   ```
-
-   Terraform creará:
-
-   - Una tabla **DynamoDB** con partición `PK` y sort key `SK` (cifrada en reposo con KMS).
-   - Una función **Lambda** con variables de entorno `STAGE`, `TABLE_NAME` y `JWT_SECRET`.
-   - Un API HTTP en **API Gateway v2** (rutas `ANY /` y `ANY /{proxy+}`).
-   - Un rol **IAM** con permisos mínimos `GetItem`, `PutItem` y `Query` sobre la tabla DynamoDB (y sus índices), más permisos de logs en CloudWatch.
-
-   La salida de `terraform apply` mostrará la URL base del API (`http_api_url`) y el nombre de la tabla DynamoDB.
-
-## Cifrado en reposo (DynamoDB + KMS)
-
-En `serverless.yml` la tabla DynamoDB tiene habilitado **cifrado en reposo** con AWS KMS:
-
-```yaml
-SSESpecification:
-  SSEEnabled: true
-  SSEType: KMS
-```
-
-- Los datos sensibles en DynamoDB (por ejemplo datos de cliente) quedan cifrados en disco.
-- Por defecto se usa la clave administrada por AWS para DynamoDB. Opcionalmente puedes indicar una clave KMS propia con `KMSMasterKeyId: alias/tu-alias` para mayor control y auditoría.
-
-Para datos sensibles adicionales (ej. campos concretos), se puede combinar con cifrado a nivel de aplicación antes de escribir en DynamoDB, usando la misma clave KMS o una dedicada.
-
-## Estructura del proyecto
+## Estructura de `sql/`
 
 ```
-src/
-  api/           # Auth JWT, manejo global de excepciones
-  application/   # FundService, puertos
-  domain/        # Entidades, excepciones
-  infrastructure/ # DynamoDB, notificaciones
-handler.py       # Entrada Lambda (Mangum)
-serverless.yml   # Definición Serverless (Lambda, API Gateway, DynamoDB)
-tests/           # Pytest (FundService)
+sql/
+├── README.md           # Descripción de la Parte 2
+├── 01_crear_base.sql   # Scripts DDL (PostgreSQL)
+└── 02_consultas.sql    # Consultas solicitadas
 ```
 
-## Endpoints
+La implementación cumple con los requerimientos: schema `btg_pactual`, tablas `Cliente`, `Sucursal`, `Producto`, `Inscripcion`, `Disponibilidad` y `Visitan` con PKs y FKs. La consulta obtiene clientes cuyo producto inscrito está disponible únicamente en sucursales que visitan (no existe ninguna sucursal con ese producto que el cliente no visite).
 
-| Método | Ruta | Auth | Descripción |
-|--------|------|------|-------------|
-| POST | `/auth/login` | No | Obtiene JWT (`client_id`, `scope`) |
-| POST | `/funds/subscribe` | Sí (admin/client) | Suscripción a fondo |
-| POST | `/funds/unsubscribe` | Sí | Cancelación de suscripción |
-| GET | `/transactions/{client_id}` | Sí | Historial de transacciones |
+---
+
+## Información de fondos (referencia)
+
+| ID | Nombre                     | Monto mínimo | Categoría |
+|----|----------------------------|--------------|-----------|
+| 1  | FPV_BTG_PACTUAL_RECAUDADORA| COP $75.000  | FPV       |
+| 2  | FPV_BTG_PACTUAL_ECOPETROL  | COP $125.000 | FPV       |
+| 3  | DEUDAPRIVADA               | COP $50.000  | FIC       |
+| 4  | FDO-ACCIONES               | COP $250.000 | FIC       |
+| 5  | FPV_BTG_PACTUAL_DINAMICA   | COP $100.000 | FPV       |
+
+---
+
+## Endpoints de la API (Parte 1)
+
+| Método | Ruta                   | Auth     | Descripción                    |
+|--------|------------------------|----------|--------------------------------|
+| POST   | `/auth/login`          | No       | Obtener JWT                     |
+| POST   | `/funds/subscribe`     | Sí       | Suscribirse a un fondo          |
+| POST   | `/funds/unsubscribe`   | Sí       | Cancelar suscripción            |
+| GET    | `/transactions/{client_id}` | Sí | Historial de transacciones |

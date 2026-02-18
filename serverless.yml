@@ -18,6 +18,7 @@ provider:
           Action:
             - dynamodb:GetItem
             - dynamodb:PutItem
+            - dynamodb:BatchWriteItem
             - dynamodb:Query
           Resource:
             - !GetAtt FundsTable.Arn
@@ -40,6 +41,7 @@ plugins:
 custom:
   tableName: ${self:service}-${self:provider.stage}-table
   pythonRequirements:
+    usePoetry: false   
     dockerizePip: non-linux
     slim: true
 
@@ -64,7 +66,7 @@ resources:
         SSESpecification:
           SSEEnabled: true
           SSEType: KMS
-          # KMSMasterKeyId: alias/aws/dynamodb  # por defecto; opcional clave propia
+          KMSMasterKeyId: alias/aws/dynamodb
 
   Outputs:
     TableName:

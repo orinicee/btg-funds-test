@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-from fastapi import Request, status
+from fastapi import HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -74,7 +74,5 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 def register_exception_handlers(app) -> None:
     app.add_exception_handler(DomainException, domain_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
-    # HTTPException: FastAPI lo usa internamente; manejamos para formato unificado
-    from fastapi import HTTPException
     app.add_exception_handler(HTTPException, http_exception_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)

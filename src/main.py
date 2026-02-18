@@ -1,3 +1,5 @@
+from typing import Optional
+
 from fastapi import Depends, Query, HTTPException, status, FastAPI
 
 from src.api.exception_handlers import register_exception_handlers
@@ -38,16 +40,31 @@ def _ensure_client_access(current_user, client_id: str):
         )
 
 
+def _resolve_client_id(
+    client_id: Optional[str], current_user
+) -> str:
+    """Si es client, usa el sub del token si no se pasó client_id. Si es admin, exige client_id."""
+    if client_id is not None:
+        return client_id
+    if current_user.scope == "client":
+        return current_user.sub
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="El rol admin debe indicar client_id en la petición",
+    )
+
+
 @app.post("/funds/subscribe", tags=["Transacciones"])
 async def subscribe(
-    client_id: str,
-    fund_id: str,
-    notify: str = Query(..., pattern="^(email|sms)$"),
+    fund_id: str = Query(..., description="ID del fondo"),
+    notify: str = Query(..., pattern="^(email|sms)$", alias="notify_by", description="Canal: email o sms"),
+    client_id: Optional[str] = Query(None, description="ID del cliente (opcional si eres client; obligatorio si eres admin)"),
     service: FundService = Depends(get_service),
     current_user=Depends(require_scope("admin", "client")),
 ):
-    _ensure_client_access(current_user, client_id)
-    transaction = service.subscribe(client_id, fund_id, notify)
+    effective_client_id = _resolve_client_id(client_id, current_user)
+    _ensure_client_access(current_user, effective_client_id)
+    transaction = service.subscribe(effective_client_id, fund_id, notify)
     return {
         "status": "success",
         "message": f"Suscripción exitosa al fondo {fund_id}",
@@ -57,13 +74,14 @@ async def subscribe(
 
 @app.post("/funds/unsubscribe", tags=["Transacciones"])
 async def unsubscribe(
-    client_id: str,
-    fund_id: str,
+    fund_id: str = Query(..., description="ID del fondo"),
+    client_id: Optional[str] = Query(None, description="ID del cliente (opcional si eres client; obligatorio si eres admin)"),
     service: FundService = Depends(get_service),
     current_user=Depends(require_scope("admin", "client")),
 ):
-    _ensure_client_access(current_user, client_id)
-    transaction = service.unsubscribe(client_id, fund_id)
+    effective_client_id = _resolve_client_id(client_id, current_user)
+    _ensure_client_access(current_user, effective_client_id)
+    transaction = service.unsubscribe(effective_client_id, fund_id)
     return {
         "status": "success",
         "message": "Cancelación exitosa",
